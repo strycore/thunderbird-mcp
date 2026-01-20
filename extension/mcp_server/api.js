@@ -108,6 +108,31 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
           required: ["messageId", "folderPath", "body"],
         },
       },
+      {
+        name: "getUnreadCount",
+        title: "Get Unread Count",
+        description: "Get the total unread message count across all accounts",
+        inputSchema: {
+          type: "object",
+          properties: {},
+          required: [],
+        },
+      },
+      {
+        name: "getCalendarEvents",
+        title: "Get Calendar Events",
+        description: "Query calendar events within a date range",
+        inputSchema: {
+          type: "object",
+          properties: {
+            calendarId: { type: "string", description: "Specific calendar ID to query (optional, queries all if omitted)" },
+            startDate: { type: "string", description: "Start date in ISO format (default: now)" },
+            endDate: { type: "string", description: "End date in ISO format (default: 30 days from now)" },
+            limit: { type: "number", description: "Maximum number of events to return (default: 50)" },
+          },
+          required: [],
+        },
+      },
     ];
 
     return {
@@ -265,6 +290,121 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                   type: c.type,
                   readOnly: c.readOnly
                 }));
+              } catch (e) {
+                return { error: e.toString() };
+              }
+            }
+
+            function getUnreadCount() {
+              try {
+                const result = {
+                  total: 0,
+                  accounts: []
+                };
+
+                for (const account of MailServices.accounts.accounts) {
+                  const server = account.incomingServer;
+                  if (!server || server.type === "none") continue;
+
+                  try {
+                    const unread = server.rootFolder.getNumUnread(true);
+                    result.total += unread;
+                    result.accounts.push({
+                      name: server.prettyName,
+                      type: server.type,
+                      email: account.defaultIdentity?.email || null,
+                      unread: unread
+                    });
+                  } catch {
+                    // Skip accounts with errors
+                  }
+                }
+
+                return result;
+              } catch (e) {
+                return { error: e.toString() };
+              }
+            }
+
+            async function getCalendarEvents(calendarId, startDate, endDate, limit) {
+              if (!cal) {
+                return { error: "Calendar not available" };
+              }
+
+              try {
+                const events = [];
+                const maxEvents = limit || 50;
+
+                // Parse dates or use defaults
+                // cal.createDateTime() returns a mutable object we can set via nativeTime
+                let start = cal.createDateTime();
+                let end = cal.createDateTime();
+
+                if (startDate) {
+                  // nativeTime is microseconds since epoch
+                  start.nativeTime = new Date(startDate).getTime() * 1000;
+                } else {
+                  start = cal.dtz.now();
+                }
+
+                if (endDate) {
+                  end.nativeTime = new Date(endDate).getTime() * 1000;
+                } else {
+                  // Default: 30 days from now
+                  end = cal.dtz.now();
+                  end.day += 30;
+                }
+
+                // Get calendars to query
+                let calendars;
+                if (calendarId) {
+                  const calendar = cal.manager.getCalendarById(calendarId);
+                  calendars = calendar ? [calendar] : [];
+                } else {
+                  calendars = cal.manager.getCalendars();
+                }
+
+                // Query each calendar
+                for (const calendar of calendars) {
+                  if (events.length >= maxEvents) break;
+
+                  try {
+                    const items = await calendar.getItemsAsArray(
+                      Ci.calICalendar.ITEM_FILTER_TYPE_EVENT |
+                        Ci.calICalendar.ITEM_FILTER_CLASS_OCCURRENCES,
+                      maxEvents - events.length,
+                      start,
+                      end
+                    );
+
+                    for (const item of items) {
+                      if (events.length >= maxEvents) break;
+
+                      // calIDateTime uses nativeTime (microseconds since epoch)
+                      const startMs = item.startDate ? item.startDate.nativeTime / 1000 : null;
+                      const endMs = item.endDate ? item.endDate.nativeTime / 1000 : null;
+
+                      events.push({
+                        id: item.id,
+                        title: item.title || "(No title)",
+                        start: startMs ? new Date(startMs).toISOString() : null,
+                        end: endMs ? new Date(endMs).toISOString() : null,
+                        location: item.getProperty("LOCATION") || null,
+                        description: item.getProperty("DESCRIPTION") || null,
+                        calendar: calendar.name,
+                        calendarId: calendar.id,
+                        isAllDay: item.startDate?.isDate || false
+                      });
+                    }
+                  } catch {
+                    // Skip calendars with errors
+                  }
+                }
+
+                // Sort by start date
+                events.sort((a, b) => new Date(a.start) - new Date(b.start));
+
+                return events;
               } catch (e) {
                 return { error: e.toString() };
               }
@@ -496,6 +636,10 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                   return composeMail(args.to, args.subject, args.body, args.cc, args.isHtml);
                 case "replyToMessage":
                   return replyToMessage(args.messageId, args.folderPath, args.body, args.replyAll, args.isHtml);
+                case "getUnreadCount":
+                  return getUnreadCount();
+                case "getCalendarEvents":
+                  return await getCalendarEvents(args.calendarId, args.startDate, args.endDate, args.limit);
                 default:
                   throw new Error(`Unknown tool: ${name}`);
               }
