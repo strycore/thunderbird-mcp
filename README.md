@@ -50,6 +50,8 @@ Example for `~/.claude.json`:
 | `getMessage` | Read full email content |
 | `searchContacts` | Look up contacts |
 | `listCalendars` | List your calendars |
+| `getCalendarEvents` | Query events within a date range |
+| `getUnreadCount` | Get total unread count across all accounts |
 | `sendMail` | Open a compose window with pre-filled content |
 | `replyToMessage` | Open a reply with proper threading |
 
@@ -76,6 +78,12 @@ IMAP folders can be stale. Click on the folder in Thunderbird to sync, or right-
 # Build the extension
 ./scripts/build.sh
 
+# Install for development (pointer file - no rebuild needed)
+./scripts/dev-install.sh
+
+# Reload extension (stops TB, rebuilds if needed, restarts)
+./scripts/reload.sh
+
 # Test the HTTP API directly
 curl -X POST http://localhost:8765 \
   -H "Content-Type: application/json" \
@@ -85,7 +93,9 @@ curl -X POST http://localhost:8765 \
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node mcp-bridge.cjs
 ```
 
-After changing extension code, you'll need to remove it from Thunderbird, restart, reinstall, and restart again. Thunderbird caches aggressively.
+**Development mode**: Use `dev-install.sh` to install the extension as a pointer file. Thunderbird reads directly from source, so you just restart TB to pick up changes (no rebuild/reinstall cycle).
+
+**Production mode**: After changing extension code with a regular install, you'll need to remove it from Thunderbird, restart, reinstall, and restart again. Thunderbird caches aggressively.
 
 ## Known issues
 
@@ -106,8 +116,10 @@ thunderbird-mcp/
 │       ├── api.js              # The actual MCP implementation
 │       └── schema.json
 └── scripts/
-    ├── build.sh
-    └── install.sh
+    ├── build.sh                # Build .xpi package
+    ├── install.sh              # Install .xpi to profile
+    ├── dev-install.sh          # Install as pointer (dev mode)
+    └── reload.sh               # Restart TB and reload extension
 ```
 
 ## License
