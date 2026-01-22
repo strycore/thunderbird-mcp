@@ -169,6 +169,51 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
             }
 
             /**
+             * Decode MIME-encoded headers manually as a fallback
+             * Handles =?charset?encoding?text?= format
+             */
+            function decodeMimeHeader(header) {
+              if (!header) return header;
+
+              // Pattern: =?charset?encoding?encoded-text?=
+              const mimePattern = /=\?([^?]+)\?([QB])\?([^?]+)\?=/gi;
+
+              return header.replace(mimePattern, (match, charset, encoding, text) => {
+                try {
+                  let bytes;
+
+                  if (encoding.toUpperCase() === 'B') {
+                    // Base64 decoding - decode to binary string then to byte array
+                    const binaryString = atob(text);
+                    bytes = new Uint8Array(binaryString.length);
+                    for (let i = 0; i < binaryString.length; i++) {
+                      bytes[i] = binaryString.charCodeAt(i);
+                    }
+                  } else if (encoding.toUpperCase() === 'Q') {
+                    // Quoted-printable decoding
+                    const decoded = text
+                      .replace(/_/g, ' ')
+                      .replace(/=([0-9A-F]{2})/gi, (m, hex) => String.fromCharCode(parseInt(hex, 16)));
+
+                    bytes = new Uint8Array(decoded.length);
+                    for (let i = 0; i < decoded.length; i++) {
+                      bytes[i] = decoded.charCodeAt(i);
+                    }
+                  } else {
+                    return match;
+                  }
+
+                  // Decode bytes using the specified charset
+                  const decoder = new TextDecoder(charset);
+                  return decoder.decode(bytes);
+                } catch (e) {
+                  console.error("Error decoding MIME header:", e, match);
+                  return match;
+                }
+              });
+            }
+
+            /**
              * Email bodies may contain control characters (BEL, etc.) that break
              * JSON.stringify. Remove them but preserve \n, \r, \t.
              */
@@ -211,11 +256,17 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                     if (subject.includes(lowerQuery) ||
                         author.includes(lowerQuery) ||
                         recipients.includes(lowerQuery)) {
+                      // Use mime2Decoded* first, then fallback to manual decoding
+                      // mime2Decoded* doesn't always work correctly for all encodings
+                      const rawSubject = msgHdr.mime2DecodedSubject || msgHdr.subject || "";
+                      const rawAuthor = msgHdr.mime2DecodedAuthor || msgHdr.author || "";
+                      const rawRecipients = msgHdr.mime2DecodedRecipients || msgHdr.recipients || "";
+
                       results.push({
                         id: msgHdr.messageId,
-                        subject: msgHdr.mime2DecodedSubject || msgHdr.subject,
-                        author: msgHdr.mime2DecodedAuthor || msgHdr.author,
-                        recipients: msgHdr.mime2DecodedRecipients || msgHdr.recipients,
+                        subject: decodeMimeHeader(rawSubject),
+                        author: decodeMimeHeader(rawAuthor),
+                        recipients: decodeMimeHeader(rawRecipients),
                         date: msgHdr.date ? new Date(msgHdr.date / 1000).toISOString() : null,
                         folder: folder.prettyName,
                         folderPath: folder.URI,
@@ -456,11 +507,15 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                       body = "(Could not extract body text)";
                     }
 
+                    const rawSubject = msgHdr.mime2DecodedSubject || msgHdr.subject;
+                    const rawAuthor = msgHdr.mime2DecodedAuthor || msgHdr.author;
+                    const rawRecipients = msgHdr.mime2DecodedRecipients || msgHdr.recipients;
+
                     resolve({
                       id: msgHdr.messageId,
-                      subject: msgHdr.subject,
-                      author: msgHdr.author,
-                      recipients: msgHdr.recipients,
+                      subject: decodeMimeHeader(rawSubject),
+                      author: decodeMimeHeader(rawAuthor),
+                      recipients: decodeMimeHeader(rawRecipients),
                       ccList: msgHdr.ccList,
                       date: msgHdr.date ? new Date(msgHdr.date / 1000).toISOString() : null,
                       body
@@ -645,6 +700,13 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
               }
             }
 
+            /**
+             * Write response - just use regular write, the MIME decoding handles encoding
+             */
+            function writeUtf8Response(response, jsonData) {
+              response.write(JSON.stringify(jsonData));
+            }
+
             const server = new HttpServer();
 
             server.registerPathHandler("/", (req, res) => {
@@ -696,15 +758,15 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                   res.setStatusLine("1.1", 200, "OK");
                   // charset=utf-8 is critical for proper emoji handling in responses
                   res.setHeader("Content-Type", "application/json; charset=utf-8", false);
-                  res.write(JSON.stringify({ jsonrpc: "2.0", id, result }));
+                  writeUtf8Response(res, { jsonrpc: "2.0", id, result });
                 } catch (e) {
                   res.setStatusLine("1.1", 200, "OK");
                   res.setHeader("Content-Type", "application/json; charset=utf-8", false);
-                  res.write(JSON.stringify({
+                  writeUtf8Response(res, {
                     jsonrpc: "2.0",
                     id,
                     error: { code: -32000, message: e.toString() }
-                  }));
+                  });
                 }
                 res.finish();
               })();
