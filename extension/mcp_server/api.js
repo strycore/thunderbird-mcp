@@ -121,13 +121,13 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
       {
         name: "getCalendarEvents",
         title: "Get Calendar Events",
-        description: "Query calendar events within a date range",
+        description: "Query calendar events within a date range. Can retrieve past, present, and future events by specifying startDate and endDate.",
         inputSchema: {
           type: "object",
           properties: {
             calendarId: { type: "string", description: "Specific calendar ID to query (optional, queries all if omitted)" },
-            startDate: { type: "string", description: "Start date in ISO format (default: now)" },
-            endDate: { type: "string", description: "End date in ISO format (default: 30 days from now)" },
+            startDate: { type: "string", description: "Start date in ISO format, e.g. '2024-06-15' (default: 7 days ago). Use any past date to query historical events." },
+            endDate: { type: "string", description: "End date in ISO format, e.g. '2025-12-31' (default: 30 days from now). Can be in the past for historical queries." },
             limit: { type: "number", description: "Maximum number of events to return (default: 50)" },
           },
           required: [],
@@ -395,7 +395,9 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                   // nativeTime is microseconds since epoch
                   start.nativeTime = new Date(startDate).getTime() * 1000;
                 } else {
+                  // Default: 7 days ago
                   start = cal.dtz.now();
+                  start.day -= 7;
                 }
 
                 if (endDate) {
