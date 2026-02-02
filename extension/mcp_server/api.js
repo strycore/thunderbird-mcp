@@ -347,6 +347,36 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
             }
 
             function getUnreadCount() {
+              // Folder flags to skip (Spam/Junk and Trash)
+              const SKIP_FLAGS =
+                Ci.nsMsgFolderFlags.Junk |
+                Ci.nsMsgFolderFlags.Trash;
+              // Gmail virtual folders that duplicate messages
+              const SKIP_NAMES = [
+                "[Gmail]/All Mail",
+                "[Google Mail]/All Mail",
+                "All Mail",
+                "[Gmail]/Important",
+                "[Google Mail]/Important",
+                "Important",
+              ];
+
+              function countFolderUnread(folder) {
+                let count = 0;
+                // Skip junk and trash folders
+                if (folder.flags & SKIP_FLAGS) return 0;
+                // Skip Gmail's All Mail (duplicates everything)
+                if (SKIP_NAMES.includes(folder.name) || SKIP_NAMES.includes(folder.prettyName)) return 0;
+
+                // Count this folder's unread (non-recursive)
+                count += folder.getNumUnread(false);
+                // Recurse into subfolders
+                for (const sub of folder.subFolders) {
+                  count += countFolderUnread(sub);
+                }
+                return count;
+              }
+
               try {
                 const result = {
                   total: 0,
@@ -358,7 +388,7 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                   if (!server || server.type === "none") continue;
 
                   try {
-                    const unread = server.rootFolder.getNumUnread(true);
+                    const unread = countFolderUnread(server.rootFolder);
                     result.total += unread;
                     result.accounts.push({
                       name: server.prettyName,
