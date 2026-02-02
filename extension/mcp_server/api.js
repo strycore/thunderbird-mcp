@@ -119,6 +119,19 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
         },
       },
       {
+        name: "listUnreadMessages",
+        title: "List Unread Messages",
+        description: "List unread messages, optionally filtered by account",
+        inputSchema: {
+          type: "object",
+          properties: {
+            account: { type: "string", description: "Filter by account email (optional, lists all if omitted)" },
+            limit: { type: "number", description: "Maximum number of messages to return (default: 20)" },
+          },
+          required: [],
+        },
+      },
+      {
         name: "getCalendarEvents",
         title: "Get Calendar Events",
         description: "Query calendar events within a date range. Can retrieve past, present, and future events by specifying startDate and endDate.",
@@ -405,6 +418,82 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
               } catch (e) {
                 return { error: e.toString() };
               }
+            }
+
+            function listUnreadMessages(accountFilter, maxResults) {
+              // Reuse the same skip logic as getUnreadCount
+              const SKIP_FLAGS =
+                Ci.nsMsgFolderFlags.Junk |
+                Ci.nsMsgFolderFlags.Trash;
+              const SKIP_NAMES = [
+                "[Gmail]/All Mail",
+                "[Google Mail]/All Mail",
+                "All Mail",
+                "[Gmail]/Important",
+                "[Google Mail]/Important",
+                "Important",
+              ];
+
+              const results = [];
+              const limit = maxResults || 20;
+
+              function collectFromFolder(folder) {
+                if (results.length >= limit) return;
+                if (folder.flags & SKIP_FLAGS) return;
+                if (SKIP_NAMES.includes(folder.name) || SKIP_NAMES.includes(folder.prettyName)) return;
+
+                try {
+                  const db = folder.msgDatabase;
+                  if (!db) return;
+
+                  for (const msgHdr of db.enumerateMessages()) {
+                    if (results.length >= limit) break;
+                    if (msgHdr.isRead) continue;
+
+                    results.push({
+                      id: msgHdr.messageId,
+                      subject: decodeMimeHeader(msgHdr.mime2DecodedSubject || msgHdr.subject || ""),
+                      author: decodeMimeHeader(msgHdr.mime2DecodedAuthor || msgHdr.author || ""),
+                      date: msgHdr.date ? new Date(msgHdr.date / 1000).toISOString() : null,
+                      folder: folder.prettyName,
+                      folderPath: folder.URI,
+                      flagged: msgHdr.isFlagged
+                    });
+                  }
+                } catch {
+                  // Skip inaccessible folders
+                }
+
+                if (folder.hasSubFolders) {
+                  for (const subfolder of folder.subFolders) {
+                    if (results.length >= limit) break;
+                    collectFromFolder(subfolder);
+                  }
+                }
+              }
+
+              for (const account of MailServices.accounts.accounts) {
+                if (results.length >= limit) break;
+                const server = account.incomingServer;
+                if (!server || server.type === "none") continue;
+
+                // Filter by account if specified
+                const email = account.defaultIdentity?.email || "";
+                if (accountFilter && !email.toLowerCase().includes(accountFilter.toLowerCase())) {
+                  continue;
+                }
+
+                collectFromFolder(server.rootFolder);
+              }
+
+              // Sort by date descending (newest first)
+              results.sort((a, b) => {
+                if (!a.date) return 1;
+                if (!b.date) return -1;
+                return new Date(b.date) - new Date(a.date);
+              });
+
+              return results;
             }
 
             async function getCalendarEvents(calendarId, startDate, endDate, limit) {
@@ -725,6 +814,8 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                   return replyToMessage(args.messageId, args.folderPath, args.body, args.replyAll, args.isHtml);
                 case "getUnreadCount":
                   return getUnreadCount();
+                case "listUnreadMessages":
+                  return listUnreadMessages(args.account, args.limit);
                 case "getCalendarEvents":
                   return await getCalendarEvents(args.calendarId, args.startDate, args.endDate, args.limit);
                 default:
