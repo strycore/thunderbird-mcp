@@ -109,6 +109,19 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
         },
       },
       {
+        name: "trashMessage",
+        title: "Trash Message",
+        description: "Move a message to the trash folder",
+        inputSchema: {
+          type: "object",
+          properties: {
+            messageId: { type: "string", description: "The message ID to trash (from searchMessages results)" },
+            folderPath: { type: "string", description: "The folder URI path (from searchMessages results)" },
+          },
+          required: ["messageId", "folderPath"],
+        },
+      },
+      {
         name: "getUnreadCount",
         title: "Get Unread Count",
         description: "Get the total unread message count across all accounts",
@@ -836,6 +849,53 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
               }
             }
 
+            function trashMessage(messageId, folderPath) {
+              try {
+                const folder = MailServices.folderLookup.getFolderForURL(folderPath);
+                if (!folder) {
+                  return { error: `Folder not found: ${folderPath}` };
+                }
+
+                const db = folder.msgDatabase;
+                if (!db) {
+                  return { error: "Could not access folder database" };
+                }
+
+                let msgHdr = null;
+                for (const hdr of db.enumerateMessages()) {
+                  if (hdr.messageId === messageId) {
+                    msgHdr = hdr;
+                    break;
+                  }
+                }
+
+                if (!msgHdr) {
+                  return { error: `Message not found: ${messageId}` };
+                }
+
+                // Find the trash folder for this account
+                const trashFolder = folder.rootFolder.getFolderWithFlags(Ci.nsMsgFolderFlags.Trash);
+                if (!trashFolder) {
+                  return { error: "Could not find trash folder" };
+                }
+
+                // Move the message to trash using modern API
+                MailServices.copy.copyMessages(
+                  folder,
+                  [msgHdr],
+                  trashFolder,
+                  true,  // isMove
+                  null,  // listener
+                  null,  // msgWindow
+                  false  // allowUndo
+                );
+
+                return { success: true, message: "Message moved to trash" };
+              } catch (e) {
+                return { error: e.toString() };
+              }
+            }
+
             async function callTool(name, args) {
               switch (name) {
                 case "searchMessages":
@@ -850,6 +910,8 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                   return composeMail(args.to, args.subject, args.body, args.cc, args.isHtml);
                 case "replyToMessage":
                   return replyToMessage(args.messageId, args.folderPath, args.body, args.replyAll, args.isHtml);
+                case "trashMessage":
+                  return trashMessage(args.messageId, args.folderPath);
                 case "getUnreadCount":
                   return getUnreadCount();
                 case "listUnreadMessages":
