@@ -238,9 +238,12 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
             function searchMessages(query) {
               const results = [];
               const lowerQuery = query.toLowerCase();
+              const searchedFolders = new Set();
 
-              function searchFolder(folder) {
+              function searchFolder(folder, recursive = true) {
                 if (results.length >= MAX_SEARCH_RESULTS) return;
+                if (searchedFolders.has(folder.URI)) return;
+                searchedFolders.add(folder.URI);
 
                 try {
                   // Attempt to refresh IMAP folders. This is async and may not
@@ -292,17 +295,45 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                   // Skip inaccessible folders
                 }
 
-                if (folder.hasSubFolders) {
+                if (recursive && folder.hasSubFolders) {
                   for (const subfolder of folder.subFolders) {
                     if (results.length >= MAX_SEARCH_RESULTS) break;
-                    searchFolder(subfolder);
+                    searchFolder(subfolder, true);
                   }
                 }
               }
 
+              // Helper to find Inbox folder for an account
+              function findInbox(rootFolder) {
+                if (rootFolder.flags & Ci.nsMsgFolderFlags.Inbox) {
+                  return rootFolder;
+                }
+                if (rootFolder.hasSubFolders) {
+                  for (const sub of rootFolder.subFolders) {
+                    if (sub.flags & Ci.nsMsgFolderFlags.Inbox) {
+                      return sub;
+                    }
+                  }
+                }
+                return null;
+              }
+
+              // Phase 1: Search Inbox folders first (no recursion into subfolders)
               for (const account of MailServices.accounts.accounts) {
                 if (results.length >= MAX_SEARCH_RESULTS) break;
-                searchFolder(account.incomingServer.rootFolder);
+                const server = account.incomingServer;
+                if (!server || server.type === "none") continue;
+
+                const inbox = findInbox(server.rootFolder);
+                if (inbox) {
+                  searchFolder(inbox, false);
+                }
+              }
+
+              // Phase 2: Search remaining folders if we haven't hit the limit
+              for (const account of MailServices.accounts.accounts) {
+                if (results.length >= MAX_SEARCH_RESULTS) break;
+                searchFolder(account.incomingServer.rootFolder, true);
               }
 
               // Sort by date descending (newest first)
