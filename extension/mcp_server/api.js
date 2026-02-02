@@ -305,6 +305,13 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                 searchFolder(account.incomingServer.rootFolder);
               }
 
+              // Sort by date descending (newest first)
+              results.sort((a, b) => {
+                if (!a.date) return 1;
+                if (!b.date) return -1;
+                return new Date(b.date) - new Date(a.date);
+              });
+
               return results;
             }
 
