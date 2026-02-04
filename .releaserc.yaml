@@ -1,0 +1,43 @@
+# Semantic Release Configuration
+branches:
+  - name: main
+
+plugins:
+  # Analyze commits to determine version bump
+  - "@semantic-release/commit-analyzer"
+
+  # Generate release notes from commits
+  - "@semantic-release/release-notes-generator"
+
+  # Update CHANGELOG.md
+  - - "@semantic-release/changelog"
+    - changelogFile: CHANGELOG.md
+
+  # Update version in files + run build
+  - - "@semantic-release/exec"
+    - shell: true
+      prepareCmd: |
+        # Update package.json version
+        sed -i 's/"version": "[^"]*"/"version": "${nextRelease.version}"/' package.json
+        # Update extension manifest version
+        sed -i 's/"version": "[^"]*"/"version": "${nextRelease.version}"/' extension/manifest.json
+        # Update RPM spec version
+        sed -i 's/^Version: .*/Version: ${nextRelease.version}/' pkg/rpm/thunderbird-mcp.spec
+        # Build
+        task docker:run TARGET=dist:all
+
+  # Commit version changes
+  - - "@semantic-release/git"
+    - assets:
+        - CHANGELOG.md
+        - package.json
+        - extension/manifest.json
+        - pkg/rpm/thunderbird-mcp.spec
+
+  # Create GitHub release with assets
+  - - "@semantic-release/github"
+    - assets:
+        - path: "dist/thunderbird-mcp.xpi"
+          label: "Thunderbird Extension (.xpi)"
+        - path: "dist/rpm/*.noarch.rpm"
+          label: "RPM (noarch)"

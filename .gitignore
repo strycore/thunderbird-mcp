@@ -1,5 +1,7 @@
 # Build output
 dist/
+/.cache/
+~/rpmbuild/
 
 # OS files
 .DS_Store

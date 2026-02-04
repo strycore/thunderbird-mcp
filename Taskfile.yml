@@ -1,0 +1,125 @@
+version: "3"
+
+vars:
+  NAME: thunderbird-mcp
+  VERSION:
+    sh: grep '"version"' package.json | head -1 | cut -d'"' -f4
+  EXTENSION_ID: thunderbird-mcp@luthriel.dev
+
+tasks:
+  default:
+    aliases: [help]
+    cmds:
+      - go-task --list
+
+  build:
+    desc: Build the .xpi extension
+    cmds:
+      - mkdir -p dist
+      - cd extension && zip -r ../dist/thunderbird-mcp.xpi . -x "*.DS_Store" -x "*.git*"
+      - echo "Built dist/thunderbird-mcp.xpi"
+
+  test:
+    desc: Run tests (lint check)
+    cmds:
+      - echo "Checking extension manifest..."
+      - cat extension/manifest.json | python3 -m json.tool > /dev/null
+      - echo "Manifest valid"
+
+  install:
+    desc: Install extension to user profile
+    deps: [build]
+    cmds:
+      - ./scripts/install.sh
+
+  install:dev:
+    desc: Install in dev mode (pointer file)
+    cmds:
+      - ./scripts/dev-install.sh
+
+  dist:prepare:
+    desc: Prepare files for RPM packaging
+    deps: [build]
+    cmds:
+      - rm -rf .cache/{{.NAME}}
+      - mkdir -p .cache/{{.NAME}}
+      - cp -r dist LICENSE README.md .cache/{{.NAME}}/
+      - mkdir -p dist/rpm
+
+  dist:rpm:
+    desc: Build RPM package
+    aliases: [rpm]
+    deps: [dist:prepare]
+    preconditions:
+      - sh: which rpmbuild
+        msg: "rpmbuild is not installed"
+    cmds:
+      - mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+      # Create source tarball
+      - tar czf ~/rpmbuild/SOURCES/{{.NAME}}-{{.VERSION}}.tar.gz -C .cache {{.NAME}} --transform 's/^{{.NAME}}/{{.NAME}}-{{.VERSION}}/'
+      - cp pkg/rpm/{{.NAME}}.spec ~/rpmbuild/SPECS/
+      - rpmbuild -bb ~/rpmbuild/SPECS/{{.NAME}}.spec
+      - cp ~/rpmbuild/RPMS/noarch/{{.NAME}}-{{.VERSION}}-*.noarch.rpm dist/rpm/
+      - cd dist/rpm && sha256sum {{.NAME}}-{{.VERSION}}-*.noarch.rpm > {{.NAME}}-{{.VERSION}}.noarch.rpm.sha256.txt
+
+  dist:all:
+    desc: Build all packages
+    aliases: [dist]
+    cmds:
+      - task: build
+      - task: dist:rpm
+
+  release:
+    desc: Publish a new release
+    preconditions:
+      - sh: which npx
+        msg: "npx is not installed"
+    cmds:
+      - npx semantic-release
+
+  clean:
+    desc: Remove build artifacts
+    cmds:
+      - rm -rf dist .cache
+
+  docker:build:
+    desc: Build Docker image
+    preconditions:
+      - sh: which docker
+        msg: "docker is not installed"
+    vars:
+      IMAGE_TAG:
+        sh: sha256sum Dockerfile | cut -d' ' -f1
+    status:
+      - docker images | grep {{.NAME}}-builder | grep {{.IMAGE_TAG}}
+    cmds:
+      - docker build -t {{.NAME}}-builder:{{.IMAGE_TAG}} .
+
+  docker:run:
+    desc: "Run task in Docker. Usage: task docker:run TARGET=dist:all"
+    deps: [docker:build]
+    vars:
+      UID:
+        sh: id -u
+      GID:
+        sh: id -g
+      PWD:
+        sh: pwd
+      IMAGE_TAG:
+        sh: sha256sum Dockerfile | cut -d' ' -f1
+    requires:
+      vars: [TARGET]
+    cmds:
+      - mkdir -p .cache/home .cache/var/lib/rpm
+      - echo -e "build:x:{{.UID}}:{{.GID}}::/home/build:/bin/bash" > .cache/passwd
+      - |
+        docker run --rm \
+          -v "{{.PWD}}:{{.PWD}}" \
+          -v "{{.PWD}}/.cache/home:/home/build" \
+          -v "{{.PWD}}/.cache/var/lib/rpm:/var/lib/rpm" \
+          -v "{{.PWD}}/.cache/passwd:/etc/passwd" \
+          --workdir "{{.PWD}}" \
+          -e HOME=/home/build \
+          --user {{.UID}}:{{.GID}} \
+          {{.NAME}}-builder:{{.IMAGE_TAG}} \
+          task {{.TARGET}}
