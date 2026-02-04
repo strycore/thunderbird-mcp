@@ -2,7 +2,7 @@
 %global tb_distribution_dir %{_libdir}/thunderbird/distribution
 
 Name:           thunderbird-mcp
-Version: 0.2.0
+Version: 1.0.0
 Release:        1%{?dist}
 Summary:        MCP server extension for Thunderbird - AI assistant email access
 

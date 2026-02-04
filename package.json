@@ -1,6 +1,6 @@
 {
   "name": "thunderbird-mcp",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "description": "MCP server for Thunderbird - enables AI assistants to access email, contacts, and calendars",
   "author": "Tomasz Kasperczyk",
   "license": "MIT",
@@ -27,5 +27,11 @@
   ],
   "engines": {
     "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "@semantic-release/changelog": "^6.0.3",
+    "@semantic-release/exec": "^7.1.0",
+    "@semantic-release/git": "^10.0.1",
+    "@semantic-release/github": "^11.0.6"
   }
 }
