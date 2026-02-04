@@ -5,6 +5,8 @@ vars:
   VERSION:
     sh: grep '"version"' package.json | head -1 | cut -d'"' -f4
   EXTENSION_ID: thunderbird-mcp@luthriel.dev
+  IMAGE_TAG:
+    sh: sha256sum Dockerfile | cut -d' ' -f1
 
 tasks:
   default:
@@ -51,7 +53,7 @@ tasks:
     aliases: [rpm]
     deps: [dist:prepare]
     preconditions:
-      - sh: which rpmbuild
+      - sh: command -v rpmbuild
         msg: "rpmbuild is not installed"
     cmds:
       - mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
@@ -87,9 +89,6 @@ tasks:
     preconditions:
       - sh: which docker
         msg: "docker is not installed"
-    vars:
-      IMAGE_TAG:
-        sh: sha256sum Dockerfile | cut -d' ' -f1
     status:
       - docker images | grep {{.NAME}}-builder | grep {{.IMAGE_TAG}}
     cmds:
@@ -105,8 +104,6 @@ tasks:
         sh: id -g
       PWD:
         sh: pwd
-      IMAGE_TAG:
-        sh: sha256sum Dockerfile | cut -d' ' -f1
     requires:
       vars: [TARGET]
     cmds:
@@ -116,10 +113,10 @@ tasks:
         docker run --rm \
           -v "{{.PWD}}:{{.PWD}}" \
           -v "{{.PWD}}/.cache/home:/home/build" \
-          -v "{{.PWD}}/.cache/var/lib/rpm:/var/lib/rpm" \
           -v "{{.PWD}}/.cache/passwd:/etc/passwd" \
           --workdir "{{.PWD}}" \
           -e HOME=/home/build \
+          -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
           --user {{.UID}}:{{.GID}} \
           {{.NAME}}-builder:{{.IMAGE_TAG}} \
           task {{.TARGET}}

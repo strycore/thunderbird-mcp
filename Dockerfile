@@ -4,8 +4,8 @@ FROM fedora:41
 RUN dnf install -y \
   zip \
   rpm-build \
-  python3
+  python3 \
+  curl
 
 # Taskfile support
-RUN curl -1sLf 'https://dl.cloudsmith.io/public/task/task/setup.rpm.sh' | bash
-RUN dnf install -y task
+RUN sh -c "$(curl --location https://taskfile.dev/install.sh)" -- -d -b /usr/local/bin
