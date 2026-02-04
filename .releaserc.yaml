@@ -1,4 +1,5 @@
 # Semantic Release Configuration
+repositoryUrl: https://github.com/strycore/thunderbird-mcp.git
 branches:
   - name: main
 
