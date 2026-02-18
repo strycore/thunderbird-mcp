@@ -1,5 +1,8 @@
+# Used as reference: https://src.fedoraproject.org/rpms/external-editor-revived/blob/rawhide/f/external-editor-revived.spec
+
 %global extension_id thunderbird-mcp@luthriel.dev
-%global tb_distribution_dir %{_libdir}/thunderbird/distribution
+%global thunderbird_app_id \{3550f703-e582-4d05-9a08-453d09bdfdc6\}
+%global extensions_dir /usr/lib64/mozilla/extensions/%{thunderbird_app_id}
 
 Name:           thunderbird-mcp
 Version: 1.0.0
@@ -30,28 +33,13 @@ user profiles without manual installation.
 
 %install
 # Install extension to distribution/extensions directory
-install -d %{buildroot}%{tb_distribution_dir}/extensions
-install -m 644 dist/thunderbird-mcp.xpi %{buildroot}%{tb_distribution_dir}/extensions/%{extension_id}.xpi
-
-# Install policies.json for automatic extension loading
-install -d %{buildroot}%{tb_distribution_dir}
-cat > %{buildroot}%{tb_distribution_dir}/policies.json << 'EOF'
-{
-  "policies": {
-    "Extensions": {
-      "Install": [
-        "%{tb_distribution_dir}/extensions/%{extension_id}.xpi"
-      ]
-    }
-  }
-}
-EOF
+install -d %{buildroot}%{extensions_dir}
+install -m 644 dist/thunderbird-mcp.xpi %{buildroot}%{extensions_dir}/%{extension_id}.xpi
 
 %files
 %license LICENSE
 %doc README.md
-%{tb_distribution_dir}/extensions/%{extension_id}.xpi
-%config(noreplace) %{tb_distribution_dir}/policies.json
+%{extensions_dir}/%{extension_id}.xpi
 
 %changelog
 * Tue Jan 28 2025 Mathieu <mathieu@luthriel.dev> - 0.1-1
