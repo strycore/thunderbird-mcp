@@ -696,9 +696,15 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                     return { error: `Calendar not found: ${calendarId}` };
                   }
                 } else {
-                  // Find first writable calendar
+                  // Find first writable EVENT calendar (skip todo lists, tasks, etc.)
                   const calendars = cal.manager.getCalendars();
-                  calendar = calendars.find(c => !c.readOnly);
+                  // Filter: writable AND supports events (not todotxt, not task-only)
+                  const eventCalendarTypes = ["storage", "caldav", "ics", "memory"];
+                  calendar = calendars.find(c => !c.readOnly && eventCalendarTypes.includes(c.type));
+                  if (!calendar) {
+                    // Fallback: any writable calendar
+                    calendar = calendars.find(c => !c.readOnly);
+                  }
                   if (!calendar) {
                     return { error: "No writable calendar found" };
                   }
