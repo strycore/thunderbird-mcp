@@ -159,6 +159,55 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
           required: [],
         },
       },
+      {
+        name: "createCalendarEvent",
+        title: "Create Calendar Event",
+        description: "Create a new calendar event",
+        inputSchema: {
+          type: "object",
+          properties: {
+            title: { type: "string", description: "Event title" },
+            startDate: { type: "string", description: "Start date/time in ISO format, e.g. '2024-06-15T14:00:00'" },
+            endDate: { type: "string", description: "End date/time in ISO format (optional, defaults to 1 hour after start)" },
+            calendarId: { type: "string", description: "Calendar ID to add event to (optional, uses first writable calendar)" },
+            location: { type: "string", description: "Event location (optional)" },
+            description: { type: "string", description: "Event description (optional)" },
+            isAllDay: { type: "boolean", description: "All-day event (default: false)" },
+          },
+          required: ["title", "startDate"],
+        },
+      },
+      {
+        name: "updateCalendarEvent",
+        title: "Update Calendar Event",
+        description: "Update an existing calendar event",
+        inputSchema: {
+          type: "object",
+          properties: {
+            eventId: { type: "string", description: "Event ID to update" },
+            calendarId: { type: "string", description: "Calendar ID containing the event" },
+            title: { type: "string", description: "New event title (optional)" },
+            startDate: { type: "string", description: "New start date/time in ISO format (optional)" },
+            endDate: { type: "string", description: "New end date/time in ISO format (optional)" },
+            location: { type: "string", description: "New event location (optional)" },
+            description: { type: "string", description: "New event description (optional)" },
+          },
+          required: ["eventId", "calendarId"],
+        },
+      },
+      {
+        name: "deleteCalendarEvent",
+        title: "Delete Calendar Event",
+        description: "Delete a calendar event",
+        inputSchema: {
+          type: "object",
+          properties: {
+            eventId: { type: "string", description: "Event ID to delete" },
+            calendarId: { type: "string", description: "Calendar ID containing the event" },
+          },
+          required: ["eventId", "calendarId"],
+        },
+      },
     ];
 
     return {
@@ -633,6 +682,204 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
               }
             }
 
+            async function createCalendarEvent(title, startDate, endDate, calendarId, location, description, isAllDay) {
+              if (!cal) {
+                return { error: "Calendar not available" };
+              }
+
+              try {
+                // Find calendar to use
+                let calendar;
+                if (calendarId) {
+                  calendar = cal.manager.getCalendarById(calendarId);
+                  if (!calendar) {
+                    return { error: `Calendar not found: ${calendarId}` };
+                  }
+                } else {
+                  // Find first writable calendar
+                  const calendars = cal.manager.getCalendars();
+                  calendar = calendars.find(c => !c.readOnly);
+                  if (!calendar) {
+                    return { error: "No writable calendar found" };
+                  }
+                }
+
+                if (calendar.readOnly) {
+                  return { error: `Calendar is read-only: ${calendar.name}` };
+                }
+
+                // Create new event using XPCOM
+                const event = Cc["@mozilla.org/calendar/event;1"].createInstance(Ci.calIEvent);
+                event.title = title;
+
+                // Helper to convert ISO string to iCal format
+                function toIcalString(isoStr) {
+                  // "2026-02-21T14:00:00" -> "20260221T140000"
+                  // "2026-02-21T14:00:00.000Z" -> "20260221T140000Z"
+                  return isoStr.replace(/[-:]/g, '').replace(/\.\d+/, '');
+                }
+
+                // Set start date using iCal string for reliable parsing
+                const start = cal.createDateTime();
+                const isUtc = startDate.endsWith('Z');
+                start.icalString = toIcalString(startDate);
+                if (!isUtc) {
+                  start.timezone = cal.dtz.defaultTimezone;
+                }
+                if (isAllDay) {
+                  start.isDate = true;
+                }
+                event.startDate = start;
+
+                // Set end date (default: 1 hour after start, or next day for all-day)
+                const end = cal.createDateTime();
+                if (endDate) {
+                  const endIsUtc = endDate.endsWith('Z');
+                  end.icalString = toIcalString(endDate);
+                  if (!endIsUtc) {
+                    end.timezone = cal.dtz.defaultTimezone;
+                  }
+                } else {
+                  // Clone start and add duration
+                  end.icalString = start.icalString;
+                  end.timezone = start.timezone;
+                  if (isAllDay) {
+                    end.day += 1;
+                  } else {
+                    end.hour += 1;
+                  }
+                }
+                if (isAllDay) {
+                  end.isDate = true;
+                }
+                event.endDate = end;
+
+                // Set optional properties
+                if (location) {
+                  event.setProperty("LOCATION", location);
+                }
+                if (description) {
+                  event.setProperty("DESCRIPTION", description);
+                }
+
+                // Add to calendar
+                await calendar.addItem(event);
+
+                return {
+                  success: true,
+                  event: {
+                    id: event.id,
+                    title: event.title,
+                    start: new Date(start.nativeTime / 1000).toISOString(),
+                    end: new Date(end.nativeTime / 1000).toISOString(),
+                    calendar: calendar.name,
+                    calendarId: calendar.id
+                  }
+                };
+              } catch (e) {
+                return { error: e.toString() };
+              }
+            }
+
+            async function updateCalendarEvent(eventId, calendarId, title, startDate, endDate, location, description) {
+              if (!cal) {
+                return { error: "Calendar not available" };
+              }
+
+              try {
+                const calendar = cal.manager.getCalendarById(calendarId);
+                if (!calendar) {
+                  return { error: `Calendar not found: ${calendarId}` };
+                }
+
+                if (calendar.readOnly) {
+                  return { error: `Calendar is read-only: ${calendar.name}` };
+                }
+
+                // Get the event
+                const event = await calendar.getItem(eventId);
+                if (!event) {
+                  return { error: `Event not found: ${eventId}` };
+                }
+
+                // Clone for modification
+                const newEvent = event.clone();
+
+                // Update fields if provided
+                if (title !== undefined) {
+                  newEvent.title = title;
+                }
+                if (startDate !== undefined) {
+                  const start = cal.createDateTime();
+                  start.nativeTime = new Date(startDate).getTime() * 1000;
+                  start.isDate = event.startDate.isDate;
+                  newEvent.startDate = start;
+                }
+                if (endDate !== undefined) {
+                  const end = cal.createDateTime();
+                  end.nativeTime = new Date(endDate).getTime() * 1000;
+                  end.isDate = event.endDate.isDate;
+                  newEvent.endDate = end;
+                }
+                if (location !== undefined) {
+                  newEvent.setProperty("LOCATION", location);
+                }
+                if (description !== undefined) {
+                  newEvent.setProperty("DESCRIPTION", description);
+                }
+
+                // Modify the event
+                await calendar.modifyItem(newEvent, event);
+
+                return {
+                  success: true,
+                  event: {
+                    id: newEvent.id,
+                    title: newEvent.title,
+                    start: new Date(newEvent.startDate.nativeTime / 1000).toISOString(),
+                    end: new Date(newEvent.endDate.nativeTime / 1000).toISOString(),
+                    calendar: calendar.name,
+                    calendarId: calendar.id
+                  }
+                };
+              } catch (e) {
+                return { error: e.toString() };
+              }
+            }
+
+            async function deleteCalendarEvent(eventId, calendarId) {
+              if (!cal) {
+                return { error: "Calendar not available" };
+              }
+
+              try {
+                const calendar = cal.manager.getCalendarById(calendarId);
+                if (!calendar) {
+                  return { error: `Calendar not found: ${calendarId}` };
+                }
+
+                if (calendar.readOnly) {
+                  return { error: `Calendar is read-only: ${calendar.name}` };
+                }
+
+                // Get the event
+                const event = await calendar.getItem(eventId);
+                if (!event) {
+                  return { error: `Event not found: ${eventId}` };
+                }
+
+                // Delete the event
+                await calendar.deleteItem(event);
+
+                return {
+                  success: true,
+                  message: `Event deleted: ${event.title}`
+                };
+              } catch (e) {
+                return { error: e.toString() };
+              }
+            }
+
             function getMessage(messageId, folderPath) {
               return new Promise((resolve) => {
                 try {
@@ -918,6 +1165,12 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                   return listUnreadMessages(args.account, args.limit);
                 case "getCalendarEvents":
                   return await getCalendarEvents(args.calendarId, args.startDate, args.endDate, args.limit);
+                case "createCalendarEvent":
+                  return await createCalendarEvent(args.title, args.startDate, args.endDate, args.calendarId, args.location, args.description, args.isAllDay);
+                case "updateCalendarEvent":
+                  return await updateCalendarEvent(args.eventId, args.calendarId, args.title, args.startDate, args.endDate, args.location, args.description);
+                case "deleteCalendarEvent":
+                  return await deleteCalendarEvent(args.eventId, args.calendarId);
                 default:
                   throw new Error(`Unknown tool: ${name}`);
               }
