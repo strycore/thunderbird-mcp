@@ -1,3 +1,15 @@
+# [1.1.0](https://github.com/strycore/thunderbird-mcp/compare/v1.0.0...v1.1.0) (2026-02-20)
+
+
+### Bug Fixes
+
+* prefer event-capable calendars when no calendarId specified ([0bef235](https://github.com/strycore/thunderbird-mcp/commit/0bef2355b93650881413aa6e6796a1a565238778))
+
+
+### Features
+
+* add title, status, and sort filters to getCalendarEvents ([fbd33d8](https://github.com/strycore/thunderbird-mcp/commit/fbd33d8f4886d82639320c42048a0a52beee2dc3))
+
 # 1.0.0 (2026-02-04)
 
 
