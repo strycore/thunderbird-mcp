@@ -147,13 +147,16 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
       {
         name: "getCalendarEvents",
         title: "Get Calendar Events",
-        description: "Query calendar events within a date range. Can retrieve past, present, and future events by specifying startDate and endDate.",
+        description: "Query calendar events within a date range. Can retrieve past, present, and future events by specifying startDate and endDate. Optionally filter by title.",
         inputSchema: {
           type: "object",
           properties: {
             calendarId: { type: "string", description: "Specific calendar ID to query (optional, queries all if omitted)" },
             startDate: { type: "string", description: "Start date in ISO format, e.g. '2024-06-15' (default: 7 days ago). Use any past date to query historical events." },
             endDate: { type: "string", description: "End date in ISO format, e.g. '2025-12-31' (default: 30 days from now). Can be in the past for historical queries." },
+            title: { type: "string", description: "Filter events by title (case-insensitive partial match)" },
+            status: { type: "string", description: "Filter by status: CONFIRMED, TENTATIVE, or CANCELLED" },
+            sort: { type: "string", description: "Sort order: 'start' (ascending by start date, default), 'start-desc' (descending), 'title'" },
             limit: { type: "number", description: "Maximum number of events to return (default: 50)" },
           },
           required: [],
@@ -596,7 +599,7 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
               return results;
             }
 
-            async function getCalendarEvents(calendarId, startDate, endDate, limit) {
+            async function getCalendarEvents(calendarId, startDate, endDate, title, status, sort, limit) {
               if (!cal) {
                 return { error: "Calendar not available" };
               }
@@ -649,8 +652,24 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                       end
                     );
 
+                    const titleFilter = title ? title.toLowerCase() : null;
+                    const statusFilter = status ? status.toUpperCase() : null;
+                    
                     for (const item of items) {
                       if (events.length >= maxEvents) break;
+
+                      // Filter by title if specified
+                      if (titleFilter && !(item.title || "").toLowerCase().includes(titleFilter)) {
+                        continue;
+                      }
+                      
+                      // Filter by status if specified
+                      if (statusFilter) {
+                        const itemStatus = item.getProperty("STATUS") || "CONFIRMED";
+                        if (itemStatus.toUpperCase() !== statusFilter) {
+                          continue;
+                        }
+                      }
 
                       // calIDateTime uses nativeTime (microseconds since epoch)
                       const startMs = item.startDate ? item.startDate.nativeTime / 1000 : null;
@@ -673,8 +692,18 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                   }
                 }
 
-                // Sort by start date
-                events.sort((a, b) => new Date(a.start) - new Date(b.start));
+                // Sort events
+                switch (sort) {
+                  case "start-desc":
+                    events.sort((a, b) => new Date(b.start) - new Date(a.start));
+                    break;
+                  case "title":
+                    events.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
+                    break;
+                  case "start":
+                  default:
+                    events.sort((a, b) => new Date(a.start) - new Date(b.start));
+                }
 
                 return events;
               } catch (e) {
@@ -1170,7 +1199,7 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                 case "listUnreadMessages":
                   return listUnreadMessages(args.account, args.limit);
                 case "getCalendarEvents":
-                  return await getCalendarEvents(args.calendarId, args.startDate, args.endDate, args.limit);
+                  return await getCalendarEvents(args.calendarId, args.startDate, args.endDate, args.title, args.status, args.sort, args.limit);
                 case "createCalendarEvent":
                   return await createCalendarEvent(args.title, args.startDate, args.endDate, args.calendarId, args.location, args.description, args.isAllDay);
                 case "updateCalendarEvent":
