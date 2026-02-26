@@ -253,10 +253,21 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
             function decodeMimeHeader(header) {
               if (!header) return header;
 
+              // First, sanitize any control characters that might be in the raw header
+              // This catches cases where Thunderbird's decoder left them in
+              header = header.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ');
+
+              // Clean up any stray quoted-printable sequences (=XX) that weren't decoded
+              let cleaned = header.replace(/=([0-9A-F]{2})/gi, (match, hex) => {
+                const code = parseInt(hex, 16);
+                // Replace with space if it's a control char, otherwise decode it
+                return code < 32 ? ' ' : String.fromCharCode(code);
+              });
+
               // Pattern: =?charset?encoding?encoded-text?=
               const mimePattern = /=\?([^?]+)\?([QB])\?([^?]+)\?=/gi;
 
-              return header.replace(mimePattern, (match, charset, encoding, text) => {
+              const decoded = cleaned.replace(mimePattern, (match, charset, encoding, text) => {
                 try {
                   let bytes;
 
@@ -269,13 +280,13 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                     }
                   } else if (encoding.toUpperCase() === 'Q') {
                     // Quoted-printable decoding
-                    const decoded = text
+                    const qpDecoded = text
                       .replace(/_/g, ' ')
                       .replace(/=([0-9A-F]{2})/gi, (m, hex) => String.fromCharCode(parseInt(hex, 16)));
 
-                    bytes = new Uint8Array(decoded.length);
-                    for (let i = 0; i < decoded.length; i++) {
-                      bytes[i] = decoded.charCodeAt(i);
+                    bytes = new Uint8Array(qpDecoded.length);
+                    for (let i = 0; i < qpDecoded.length; i++) {
+                      bytes[i] = qpDecoded.charCodeAt(i);
                     }
                   } else {
                     return match;
@@ -289,6 +300,9 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                   return match;
                 }
               });
+
+              // Sanitize control characters that break JSON (but preserve \n, \r, \t)
+              return decoded.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '');
             }
 
             /**
@@ -1258,10 +1272,17 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                       if (!params?.name) {
                         throw new Error("Missing tool name");
                       }
+                      // Sanitize all string values in the result to remove control characters
+                      const sanitizeStrings = (key, value) => {
+                        if (typeof value === 'string') {
+                          return value.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, ' ');
+                        }
+                        return value;
+                      };
                       result = {
                         content: [{
                           type: "text",
-                          text: JSON.stringify(await callTool(params.name, params.arguments || {}), null, 2)
+                          text: JSON.stringify(await callTool(params.name, params.arguments || {}), sanitizeStrings, 2)
                         }]
                       };
                       break;
