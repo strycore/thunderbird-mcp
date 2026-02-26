@@ -587,6 +587,11 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                 }
 
                 collectFromFolder(server.rootFolder);
+
+                // If filtering by account, stop after processing the matched account
+                if (accountFilter) {
+                  break;
+                }
               }
 
               // Sort by date descending (newest first)
