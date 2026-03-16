@@ -48,7 +48,12 @@ Example for `~/.claude.json`:
 |------|--------------|
 | `searchMessages` | Find emails by subject, sender, or recipient |
 | `getMessage` | Read full email content |
-| `searchContacts` | Look up contacts |
+| `searchContacts` | Look up contacts by name/email |
+| `listAddressBooks` | List all address books |
+| `getContact` | Get full contact details |
+| `createContact` | Create a new contact |
+| `updateContact` | Update a contact's fields |
+| `deleteContact` | Delete a contact |
 | `listCalendars` | List your calendars |
 | `getCalendarEvents` | Query events within a date range |
 | `getUnreadCount` | Get total unread count across all accounts |
@@ -102,6 +107,15 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | node mcp-bridge.cjs
 - Replies don't include the quoted original message (Thunderbird limitation workaround)
 - IMAP folder databases can be stale until you click on them
 - Email bodies with weird control characters get sanitized to avoid breaking JSON
+- Calendar module may not be available in all Thunderbird configurations
+
+## Implementation notes
+
+- **MIME decoding**: Use `mime2Decoded*` properties (e.g., `msgHdr.mime2DecodedSubject`) for searching/displaying, not raw headers which contain encoded strings like `=?UTF-8?Q?...?=`
+- **UTF-8 handling**: Must specify `{ charset: "UTF-8" }` when reading request bodies via `NetUtil`, and set `Content-Type: application/json; charset=utf-8` on responses
+- **HTML compose**: Non-ASCII characters (emojis) must be encoded as HTML entities (`&#...;`) for compose windows
+- **Reply threading**: Uses `nsIMsgCompType.New` instead of `Reply` to preserve custom body content; sets `References` header manually for threading
+- **JSON sanitization**: Email bodies may contain control characters (BEL, etc.) that break JSON; both the bridge and extension strip these
 
 ## Project structure
 

@@ -83,13 +83,98 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
       {
         name: "searchContacts",
         title: "Search Contacts",
-        description: "Find contacts the user interacted with",
+        description: "Find contacts by name or email. Returns basic info; use getContact for full details.",
         inputSchema: {
           type: "object",
           properties: {
-            query: { type: "string", description: "Email address or name to search for" }
+            query: { type: "string", description: "Email address or name to search for" },
+            addressBookId: { type: "string", description: "Limit search to a specific address book (optional)" },
+            limit: { type: "number", description: "Maximum results to return (default: 50)" },
           },
           required: ["query"],
+        },
+      },
+      {
+        name: "listAddressBooks",
+        title: "List Address Books",
+        description: "List all available address books",
+        inputSchema: { type: "object", properties: {}, required: [] },
+      },
+      {
+        name: "getContact",
+        title: "Get Contact",
+        description: "Get full details of a contact including phone numbers, addresses, job info, and notes",
+        inputSchema: {
+          type: "object",
+          properties: {
+            contactId: { type: "string", description: "Contact UID (from searchContacts results)" },
+            addressBookId: { type: "string", description: "Address book UID (optional, searches all if omitted)" },
+          },
+          required: ["contactId"],
+        },
+      },
+      {
+        name: "createContact",
+        title: "Create Contact",
+        description: "Create a new contact in an address book",
+        inputSchema: {
+          type: "object",
+          properties: {
+            email: { type: "string", description: "Primary email address" },
+            firstName: { type: "string", description: "First name (optional)" },
+            lastName: { type: "string", description: "Last name (optional)" },
+            displayName: { type: "string", description: "Display name (optional, auto-generated from first/last if omitted)" },
+            addressBookId: { type: "string", description: "Address book UID (optional, uses first writable book)" },
+            nickName: { type: "string", description: "Nickname (optional)" },
+            secondEmail: { type: "string", description: "Secondary email (optional)" },
+            workPhone: { type: "string", description: "Work phone (optional)" },
+            homePhone: { type: "string", description: "Home phone (optional)" },
+            cellPhone: { type: "string", description: "Mobile phone (optional)" },
+            jobTitle: { type: "string", description: "Job title (optional)" },
+            company: { type: "string", description: "Company (optional)" },
+            department: { type: "string", description: "Department (optional)" },
+            notes: { type: "string", description: "Notes (optional)" },
+          },
+          required: ["email"],
+        },
+      },
+      {
+        name: "updateContact",
+        title: "Update Contact",
+        description: "Update an existing contact's fields",
+        inputSchema: {
+          type: "object",
+          properties: {
+            contactId: { type: "string", description: "Contact UID to update" },
+            addressBookId: { type: "string", description: "Address book UID containing the contact" },
+            email: { type: "string", description: "New primary email (optional)" },
+            firstName: { type: "string", description: "New first name (optional)" },
+            lastName: { type: "string", description: "New last name (optional)" },
+            displayName: { type: "string", description: "New display name (optional)" },
+            nickName: { type: "string", description: "Nickname (optional)" },
+            secondEmail: { type: "string", description: "Secondary email (optional)" },
+            workPhone: { type: "string", description: "Work phone (optional)" },
+            homePhone: { type: "string", description: "Home phone (optional)" },
+            cellPhone: { type: "string", description: "Mobile phone (optional)" },
+            jobTitle: { type: "string", description: "Job title (optional)" },
+            company: { type: "string", description: "Company (optional)" },
+            department: { type: "string", description: "Department (optional)" },
+            notes: { type: "string", description: "Notes (optional)" },
+          },
+          required: ["contactId", "addressBookId"],
+        },
+      },
+      {
+        name: "deleteContact",
+        title: "Delete Contact",
+        description: "Delete a contact from an address book",
+        inputSchema: {
+          type: "object",
+          properties: {
+            contactId: { type: "string", description: "Contact UID to delete" },
+            addressBookId: { type: "string", description: "Address book UID containing the contact" },
+          },
+          required: ["contactId", "addressBookId"],
         },
       },
       {
@@ -425,11 +510,81 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
               return results;
             }
 
-            function searchContacts(query) {
+            // --- Contact helpers ---
+
+            function getContactProperties(card, book) {
+              return {
+                id: card.UID,
+                displayName: card.displayName || "",
+                firstName: card.firstName || "",
+                lastName: card.lastName || "",
+                email: card.primaryEmail || "",
+                secondEmail: card.getProperty("SecondEmail", ""),
+                nickName: card.getProperty("NickName", ""),
+                homePhone: card.getProperty("HomePhone", ""),
+                workPhone: card.getProperty("WorkPhone", ""),
+                cellPhone: card.getProperty("CellularNumber", ""),
+                faxNumber: card.getProperty("FaxNumber", ""),
+                jobTitle: card.getProperty("JobTitle", ""),
+                department: card.getProperty("Department", ""),
+                company: card.getProperty("Company", ""),
+                notes: card.getProperty("Notes", ""),
+                webPage1: card.getProperty("WebPage1", ""),
+                webPage2: card.getProperty("WebPage2", ""),
+                birthYear: card.getProperty("BirthYear", ""),
+                birthMonth: card.getProperty("BirthMonth", ""),
+                birthDay: card.getProperty("BirthDay", ""),
+                homeAddress: card.getProperty("HomeAddress", ""),
+                homeAddress2: card.getProperty("HomeAddress2", ""),
+                homeCity: card.getProperty("HomeCity", ""),
+                homeState: card.getProperty("HomeState", ""),
+                homeZipCode: card.getProperty("HomeZipCode", ""),
+                homeCountry: card.getProperty("HomeCountry", ""),
+                workAddress: card.getProperty("WorkAddress", ""),
+                workAddress2: card.getProperty("WorkAddress2", ""),
+                workCity: card.getProperty("WorkCity", ""),
+                workState: card.getProperty("WorkState", ""),
+                workZipCode: card.getProperty("WorkZipCode", ""),
+                workCountry: card.getProperty("WorkCountry", ""),
+                addressBook: book.dirName,
+                addressBookId: book.UID,
+              };
+            }
+
+            function findAddressBook(addressBookId) {
+              for (const book of MailServices.ab.directories) {
+                if (book.UID === addressBookId) return book;
+              }
+              return null;
+            }
+
+            function findCardInBook(book, contactId) {
+              for (const card of book.childCards) {
+                if (card.UID === contactId && !card.isMailList) return card;
+              }
+              return null;
+            }
+
+            function findCardGlobally(contactId) {
+              for (const book of MailServices.ab.directories) {
+                const card = findCardInBook(book, contactId);
+                if (card) return { card, book };
+              }
+              return null;
+            }
+
+            // --- Contact tools ---
+
+            function searchContacts(query, addressBookId, limit) {
               const results = [];
               const lowerQuery = query.toLowerCase();
+              const maxResults = limit || MAX_SEARCH_RESULTS;
 
-              for (const book of MailServices.ab.directories) {
+              const books = addressBookId
+                ? [findAddressBook(addressBookId)].filter(Boolean)
+                : MailServices.ab.directories;
+
+              for (const book of books) {
                 for (const card of book.childCards) {
                   if (card.isMailList) continue;
 
@@ -448,16 +603,176 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                       email: card.primaryEmail,
                       firstName: card.firstName,
                       lastName: card.lastName,
-                      addressBook: book.dirName
+                      secondEmail: card.getProperty("SecondEmail", ""),
+                      company: card.getProperty("Company", ""),
+                      jobTitle: card.getProperty("JobTitle", ""),
+                      addressBook: book.dirName,
+                      addressBookId: book.UID,
                     });
                   }
 
-                  if (results.length >= MAX_SEARCH_RESULTS) break;
+                  if (results.length >= maxResults) break;
                 }
-                if (results.length >= MAX_SEARCH_RESULTS) break;
+                if (results.length >= maxResults) break;
               }
 
               return results;
+            }
+
+            function listAddressBooks() {
+              try {
+                const books = [];
+                for (const book of MailServices.ab.directories) {
+                  books.push({
+                    id: book.UID,
+                    name: book.dirName,
+                    uri: book.URI,
+                    readOnly: book.readOnly,
+                    supportsMailingLists: book.supportsMailingLists,
+                  });
+                }
+                return books;
+              } catch (e) {
+                return { error: e.toString() };
+              }
+            }
+
+            function getContact(contactId, addressBookId) {
+              try {
+                let card, book;
+                if (addressBookId) {
+                  book = findAddressBook(addressBookId);
+                  if (!book) return { error: `Address book not found: ${addressBookId}` };
+                  card = findCardInBook(book, contactId);
+                } else {
+                  const result = findCardGlobally(contactId);
+                  if (result) {
+                    card = result.card;
+                    book = result.book;
+                  }
+                }
+
+                if (!card) return { error: `Contact not found: ${contactId}` };
+                return getContactProperties(card, book);
+              } catch (e) {
+                return { error: e.toString() };
+              }
+            }
+
+            function createContact(args) {
+              try {
+                let book;
+                if (args.addressBookId) {
+                  book = findAddressBook(args.addressBookId);
+                  if (!book) return { error: `Address book not found: ${args.addressBookId}` };
+                } else {
+                  // Find first writable address book
+                  for (const b of MailServices.ab.directories) {
+                    if (!b.readOnly) {
+                      book = b;
+                      break;
+                    }
+                  }
+                  if (!book) return { error: "No writable address book found" };
+                }
+
+                if (book.readOnly) {
+                  return { error: `Address book is read-only: ${book.dirName}` };
+                }
+
+                const card = Cc["@mozilla.org/addressbook/cardproperty;1"]
+                  .createInstance(Ci.nsIAbCard);
+
+                card.primaryEmail = args.email;
+                if (args.firstName) card.firstName = args.firstName;
+                if (args.lastName) card.lastName = args.lastName;
+                if (args.displayName) {
+                  card.displayName = args.displayName;
+                } else {
+                  // Auto-generate display name
+                  const parts = [args.firstName, args.lastName].filter(Boolean);
+                  card.displayName = parts.length > 0 ? parts.join(" ") : args.email;
+                }
+
+                if (args.nickName) card.setProperty("NickName", args.nickName);
+                if (args.secondEmail) card.setProperty("SecondEmail", args.secondEmail);
+                if (args.workPhone) card.setProperty("WorkPhone", args.workPhone);
+                if (args.homePhone) card.setProperty("HomePhone", args.homePhone);
+                if (args.cellPhone) card.setProperty("CellularNumber", args.cellPhone);
+                if (args.jobTitle) card.setProperty("JobTitle", args.jobTitle);
+                if (args.company) card.setProperty("Company", args.company);
+                if (args.department) card.setProperty("Department", args.department);
+                if (args.notes) card.setProperty("Notes", args.notes);
+
+                const addedCard = book.addCard(card);
+
+                return {
+                  success: true,
+                  contact: getContactProperties(addedCard, book),
+                };
+              } catch (e) {
+                return { error: e.toString() };
+              }
+            }
+
+            function updateContact(args) {
+              try {
+                const book = findAddressBook(args.addressBookId);
+                if (!book) return { error: `Address book not found: ${args.addressBookId}` };
+
+                if (book.readOnly) {
+                  return { error: `Address book is read-only: ${book.dirName}` };
+                }
+
+                const card = findCardInBook(book, args.contactId);
+                if (!card) return { error: `Contact not found: ${args.contactId}` };
+
+                if (args.email !== undefined) card.primaryEmail = args.email;
+                if (args.firstName !== undefined) card.firstName = args.firstName;
+                if (args.lastName !== undefined) card.lastName = args.lastName;
+                if (args.displayName !== undefined) card.displayName = args.displayName;
+                if (args.nickName !== undefined) card.setProperty("NickName", args.nickName);
+                if (args.secondEmail !== undefined) card.setProperty("SecondEmail", args.secondEmail);
+                if (args.workPhone !== undefined) card.setProperty("WorkPhone", args.workPhone);
+                if (args.homePhone !== undefined) card.setProperty("HomePhone", args.homePhone);
+                if (args.cellPhone !== undefined) card.setProperty("CellularNumber", args.cellPhone);
+                if (args.jobTitle !== undefined) card.setProperty("JobTitle", args.jobTitle);
+                if (args.company !== undefined) card.setProperty("Company", args.company);
+                if (args.department !== undefined) card.setProperty("Department", args.department);
+                if (args.notes !== undefined) card.setProperty("Notes", args.notes);
+
+                book.modifyCard(card);
+
+                return {
+                  success: true,
+                  contact: getContactProperties(card, book),
+                };
+              } catch (e) {
+                return { error: e.toString() };
+              }
+            }
+
+            function deleteContact(contactId, addressBookId) {
+              try {
+                const book = findAddressBook(addressBookId);
+                if (!book) return { error: `Address book not found: ${addressBookId}` };
+
+                if (book.readOnly) {
+                  return { error: `Address book is read-only: ${book.dirName}` };
+                }
+
+                const card = findCardInBook(book, contactId);
+                if (!card) return { error: `Contact not found: ${contactId}` };
+
+                book.deleteCards([card]);
+
+                return {
+                  success: true,
+                  message: `Contact deleted: ${card.displayName || card.primaryEmail}`,
+                };
+              } catch (e) {
+                return { error: e.toString() };
+              }
             }
 
             function listCalendars() {
@@ -1204,7 +1519,17 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                 case "getMessage":
                   return await getMessage(args.messageId, args.folderPath);
                 case "searchContacts":
-                  return searchContacts(args.query || "");
+                  return searchContacts(args.query || "", args.addressBookId, args.limit);
+                case "listAddressBooks":
+                  return listAddressBooks();
+                case "getContact":
+                  return getContact(args.contactId, args.addressBookId);
+                case "createContact":
+                  return createContact(args);
+                case "updateContact":
+                  return updateContact(args);
+                case "deleteContact":
+                  return deleteContact(args.contactId, args.addressBookId);
                 case "listCalendars":
                   return listCalendars();
                 case "sendMail":
