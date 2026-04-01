@@ -75,6 +75,22 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
         },
       },
       {
+        name: "sendMailDirect",
+        title: "Send Mail Direct",
+        description: "Send an email immediately without requiring user confirmation. The compose window briefly opens and auto-sends.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            to: { type: "string", description: "Recipient email address" },
+            subject: { type: "string", description: "Email subject line" },
+            body: { type: "string", description: "Email body text" },
+            cc: { type: "string", description: "CC recipient (optional)" },
+            isHtml: { type: "boolean", description: "Set to true if body contains HTML markup (default: false)" },
+          },
+          required: ["to", "subject", "body"],
+        },
+      },
+      {
         name: "listCalendars",
         title: "List Calendars",
         description: "Return the user's calendars",
@@ -1373,6 +1389,48 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
             }
 
             /**
+             * Sends an email by opening a compose window and auto-sending.
+             *
+             * Opens the compose window with pre-filled fields, waits for it
+             * to load, then programmatically triggers send. The window closes
+             * automatically after sending.
+             */
+            function sendMailDirect(to, subject, body, cc, isHtml) {
+              return new Promise((resolve) => {
+                try {
+                  // First open the compose window (reuse composeMail logic)
+                  const result = composeMail(to, subject, body, cc, isHtml);
+                  if (result.error) {
+                    resolve(result);
+                    return;
+                  }
+
+                  // Wait for compose window to fully load, then auto-send
+                  const timer = Cc["@mozilla.org/timer;1"].createInstance(Ci.nsITimer);
+                  timer.initWithCallback({
+                    notify() {
+                      try {
+                        const wm = Cc["@mozilla.org/appshell/window-mediator;1"]
+                            .getService(Ci.nsIWindowMediator);
+                        const composeWindow = wm.getMostRecentWindow("msgcompose");
+                        if (!composeWindow) {
+                          resolve({ error: "Compose window not found" });
+                          return;
+                        }
+                        composeWindow.GenericSendMessage(Ci.nsIMsgCompDeliverMode.Now);
+                        resolve({ success: true, message: "Email sending initiated" });
+                      } catch (e) {
+                        resolve({ error: "Failed to auto-send: " + e.toString() });
+                      }
+                    }
+                  }, 1500, Ci.nsITimer.TYPE_ONE_SHOT);
+                } catch (e) {
+                  resolve({ error: "Failed to send: " + e.toString() });
+                }
+              });
+            }
+
+            /**
              * Opens a reply compose window for a message.
              *
              * IMPORTANT: Uses nsIMsgCompType.New instead of Reply/ReplyAll.
@@ -1534,6 +1592,8 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                   return listCalendars();
                 case "sendMail":
                   return composeMail(args.to, args.subject, args.body, args.cc, args.isHtml);
+                case "sendMailDirect":
+                  return await sendMailDirect(args.to, args.subject, args.body, args.cc, args.isHtml);
                 case "replyToMessage":
                   return replyToMessage(args.messageId, args.folderPath, args.body, args.replyAll, args.isHtml);
                 case "trashMessage":
