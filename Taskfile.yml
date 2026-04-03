@@ -31,13 +31,59 @@ tasks:
   install:
     desc: Install extension to user profile
     deps: [build]
+    vars:
+      PROFILE_DIR:
+        sh: ls -d ~/.thunderbird/*.default-release 2>/dev/null | head -1 || ls -d ~/.thunderbird/*.default 2>/dev/null | head -1
+    preconditions:
+      - sh: test -n "{{.PROFILE_DIR}}"
+        msg: "No Thunderbird profile found in ~/.thunderbird"
     cmds:
-      - ./scripts/install.sh
+      - mkdir -p "{{.PROFILE_DIR}}/extensions"
+      - cp dist/thunderbird-mcp.xpi "{{.PROFILE_DIR}}/extensions/{{.EXTENSION_ID}}.xpi"
+      - echo "Installed! Restart Thunderbird to activate."
 
   install:dev:
     desc: Install in dev mode (pointer file)
+    vars:
+      PROFILE_DIR:
+        sh: ls -d ~/.thunderbird/*.default-release 2>/dev/null | head -1 || ls -d ~/.thunderbird/*.default 2>/dev/null | head -1
+    preconditions:
+      - sh: test -n "{{.PROFILE_DIR}}"
+        msg: "No Thunderbird profile found in ~/.thunderbird"
     cmds:
-      - ./scripts/dev-install.sh
+      - mkdir -p "{{.PROFILE_DIR}}/extensions"
+      - rm -f "{{.PROFILE_DIR}}/extensions/{{.EXTENSION_ID}}.xpi"
+      - echo "{{.ROOT_DIR}}/extension" > "{{.PROFILE_DIR}}/extensions/{{.EXTENSION_ID}}"
+      - echo "Development mode installed! Extension points to {{.ROOT_DIR}}/extension"
+      - echo "Restart Thunderbird to pick up changes."
+
+  reload:
+    desc: Rebuild extension and restart Thunderbird
+    vars:
+      PROFILE_DIR:
+        sh: ls -d ~/.thunderbird/*.default-release 2>/dev/null | head -1 || ls -d ~/.thunderbird/*.default 2>/dev/null | head -1
+    cmds:
+      - echo "Stopping Thunderbird..."
+      - pkill -x thunderbird 2>/dev/null || true
+      - sleep 2
+      - |
+        if [ -f "{{.PROFILE_DIR}}/extensions/{{.EXTENSION_ID}}" ]; then
+          echo "Dev mode detected - no rebuild needed"
+        else
+          echo "Rebuilding extension..."
+          task build
+          task install
+        fi
+      - echo "Starting Thunderbird..."
+      - nohup thunderbird > /dev/null 2>&1 &
+      - sleep 5
+      - |
+        if curl -s -X POST http://localhost:8765 -H "Content-Type: application/json" \
+           -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | grep -q "searchMessages"; then
+          echo "Extension loaded successfully!"
+        else
+          echo "Extension may still be loading, try testing in a few seconds..."
+        fi
 
   dist:prepare:
     desc: Prepare files for RPM packaging

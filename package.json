@@ -21,7 +21,6 @@
   "files": [
     "mcp-bridge.cjs",
     "extension/",
-    "scripts/",
     "README.md",
     "LICENSE"
   ],
