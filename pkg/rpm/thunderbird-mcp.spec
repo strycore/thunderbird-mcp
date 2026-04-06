@@ -5,7 +5,7 @@
 %global extensions_dir /usr/lib64/mozilla/extensions/%{thunderbird_app_id}
 
 Name:           thunderbird-mcp
-Version: 1.1.0
+Version: 1.2.0
 Release:        1%{?dist}
 Summary:        MCP server extension for Thunderbird - AI assistant email access
 

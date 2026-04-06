@@ -1,3 +1,17 @@
+# [1.2.0](https://github.com/strycore/thunderbird-mcp/compare/v1.1.0...v1.2.0) (2026-04-06)
+
+
+### Bug Fixes
+
+* **listUnreadMessages:** stop after processing filtered account ([3688e3b](https://github.com/strycore/thunderbird-mcp/commit/3688e3b21869e128a97a7854e1ebf064e620cbbb))
+* sanitize control characters in all tool responses ([cdabf6b](https://github.com/strycore/thunderbird-mcp/commit/cdabf6b87c2b09e741d981a170c60ec4177b6cae))
+
+
+### Features
+
+* add full contacts CRUD support ([f969461](https://github.com/strycore/thunderbird-mcp/commit/f969461824cb5955d9fdf9dc5157a64cb694c871))
+* Add sendMailDirect ([ad28f16](https://github.com/strycore/thunderbird-mcp/commit/ad28f161ae742ab84b73221bf9a88935a907d656))
+
 # [1.1.0](https://github.com/strycore/thunderbird-mcp/compare/v1.0.0...v1.1.0) (2026-02-20)
 
 
