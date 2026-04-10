@@ -277,6 +277,7 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
             location: { type: "string", description: "Event location (optional)" },
             description: { type: "string", description: "Event description (optional)" },
             isAllDay: { type: "boolean", description: "All-day event (default: false)" },
+            attendees: { type: "array", items: { type: "string" }, description: "List of attendee email addresses (optional)" },
           },
           required: ["title", "startDate"],
         },
@@ -1025,6 +1026,15 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                       const startMs = item.startDate ? item.startDate.nativeTime / 1000 : null;
                       const endMs = item.endDate ? item.endDate.nativeTime / 1000 : null;
 
+                      // Extract attendees
+                      const eventAttendees = [];
+                      for (const attendee of item.getAttendees()) {
+                        const email = (attendee.id || "").replace(/^mailto:/i, "");
+                        if (email) {
+                          eventAttendees.push(email);
+                        }
+                      }
+
                       events.push({
                         id: item.id,
                         title: item.title || "(No title)",
@@ -1032,6 +1042,7 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                         end: endMs ? new Date(endMs).toISOString() : null,
                         location: item.getProperty("LOCATION") || null,
                         description: item.getProperty("DESCRIPTION") || null,
+                        attendees: eventAttendees,
                         calendar: calendar.name,
                         calendarId: calendar.id,
                         isAllDay: item.startDate?.isDate || false
@@ -1061,7 +1072,7 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
               }
             }
 
-            async function createCalendarEvent(title, startDate, endDate, calendarId, location, description, isAllDay) {
+            async function createCalendarEvent(title, startDate, endDate, calendarId, location, description, isAllDay, attendees) {
               if (!cal) {
                 return { error: "Calendar not available" };
               }
@@ -1145,6 +1156,18 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                 }
                 if (description) {
                   event.setProperty("DESCRIPTION", description);
+                }
+
+                // Add attendees
+                if (attendees && Array.isArray(attendees)) {
+                  for (const email of attendees) {
+                    const attendee = Cc["@mozilla.org/calendar/attendee;1"].createInstance(Ci.calIAttendee);
+                    attendee.id = `mailto:${email}`;
+                    attendee.commonName = email;
+                    attendee.role = "REQ-PARTICIPANT";
+                    attendee.participationStatus = "NEEDS-ACTION";
+                    event.addAttendee(attendee);
+                  }
                 }
 
                 // Add to calendar
@@ -1605,7 +1628,7 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                 case "getCalendarEvents":
                   return await getCalendarEvents(args.calendarId, args.startDate, args.endDate, args.title, args.status, args.sort, args.limit);
                 case "createCalendarEvent":
-                  return await createCalendarEvent(args.title, args.startDate, args.endDate, args.calendarId, args.location, args.description, args.isAllDay);
+                  return await createCalendarEvent(args.title, args.startDate, args.endDate, args.calendarId, args.location, args.description, args.isAllDay, args.attendees);
                 case "updateCalendarEvent":
                   return await updateCalendarEvent(args.eventId, args.calendarId, args.title, args.startDate, args.endDate, args.location, args.description);
                 case "deleteCalendarEvent":
