@@ -1,3 +1,10 @@
+## [1.2.1](https://github.com/strycore/thunderbird-mcp/compare/v1.2.0...v1.2.1) (2026-04-10)
+
+
+### Bug Fixes
+
+* Add attendees support to calendar events ([88d7fd3](https://github.com/strycore/thunderbird-mcp/commit/88d7fd380074fb6834c97ba7fefa833480a49457))
+
 # [1.2.0](https://github.com/strycore/thunderbird-mcp/compare/v1.1.0...v1.2.0) (2026-04-06)
 
 
