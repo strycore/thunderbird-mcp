@@ -59,6 +59,19 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
         },
       },
       {
+        name: "getRawMessage",
+        title: "Get Raw Message",
+        description: "Get the original, unmodified RFC822 source of a message (suitable for saving as a .eml file). Returns the bytes base64-encoded to preserve attachments and 8-bit content.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            messageId: { type: "string", description: "The message ID (from searchMessages results)" },
+            folderPath: { type: "string", description: "The folder URI path (from searchMessages results)" }
+          },
+          required: ["messageId", "folderPath"],
+        },
+      },
+      {
         name: "sendMail",
         title: "Compose Mail",
         description: "Open a compose window with pre-filled recipient, subject, and body for user review before sending",
@@ -241,6 +254,34 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
           properties: {
             account: { type: "string", description: "Filter by account email (optional, lists all if omitted)" },
             limit: { type: "number", description: "Maximum number of messages to return (default: 20)" },
+          },
+          required: [],
+        },
+      },
+      {
+        name: "listMessages",
+        title: "List Messages",
+        description: "List messages in a folder (or the inbox), regardless of read state, newest first, with pagination. Pass folderPath (from listFolders/searchMessages) to page through a specific folder; omit it to list inbox folders.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            folderPath: { type: "string", description: "Folder URI to list (optional; if omitted, lists inbox folders across accounts)" },
+            account: { type: "string", description: "Filter by account email when folderPath is omitted (optional)" },
+            limit: { type: "number", description: "Page size — max messages to return (default: 50)" },
+            offset: { type: "number", description: "Number of messages to skip from the start of the sorted list (default: 0)" },
+            unreadOnly: { type: "boolean", description: "Only include unread messages (default: false)" },
+          },
+          required: [],
+        },
+      },
+      {
+        name: "listFolders",
+        title: "List Folders",
+        description: "List all mail folders with their URI, total and unread message counts. Use the returned path with listMessages to page through a folder.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            account: { type: "string", description: "Filter by account email (optional, lists all if omitted)" },
           },
           required: [],
         },
@@ -950,6 +991,132 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
               return results;
             }
 
+            /**
+             * List messages in a folder (or inbox folders), newest first, with
+             * limit/offset pagination. Unlike listUnreadMessages this includes
+             * read messages. Pagination works by collecting headers, sorting by
+             * date, then slicing — so for folders larger than MAX_SCAN headers,
+             * `capped` is reported and deep paging is approximate.
+             */
+            function listMessages(folderPath, accountFilter, limit, offset, unreadOnly) {
+              const lim = limit || 50;
+              const off = offset || 0;
+              const MAX_SCAN = 10000;
+              const SKIP_FLAGS =
+                Ci.nsMsgFolderFlags.Junk | Ci.nsMsgFolderFlags.Trash;
+              const SKIP_NAMES = [
+                "[Gmail]/All Mail", "[Google Mail]/All Mail", "All Mail",
+                "[Gmail]/Important", "[Google Mail]/Important", "Important",
+              ];
+
+              const collected = [];
+              let scanned = 0;
+              let capped = false;
+
+              function collectFolder(folder, recursive) {
+                if (capped) return;
+                if (folder.flags & SKIP_FLAGS) return;
+                if (SKIP_NAMES.includes(folder.name) || SKIP_NAMES.includes(folder.prettyName)) return;
+
+                try {
+                  if (folder.server && folder.server.type === "imap") {
+                    try { folder.updateFolder(null); } catch { /* stale ok */ }
+                  }
+                  const db = folder.msgDatabase;
+                  if (db) {
+                    for (const msgHdr of db.enumerateMessages()) {
+                      if (unreadOnly && msgHdr.isRead) continue;
+                      if (scanned >= MAX_SCAN) { capped = true; break; }
+                      scanned++;
+                      collected.push({
+                        id: msgHdr.messageId,
+                        subject: decodeMimeHeader(msgHdr.mime2DecodedSubject || msgHdr.subject || ""),
+                        author: decodeMimeHeader(msgHdr.mime2DecodedAuthor || msgHdr.author || ""),
+                        date: msgHdr.date ? new Date(msgHdr.date / 1000).toISOString() : null,
+                        folder: folder.prettyName,
+                        folderPath: folder.URI,
+                        read: msgHdr.isRead,
+                        flagged: msgHdr.isFlagged,
+                      });
+                    }
+                  }
+                } catch { /* skip inaccessible folders */ }
+
+                if (recursive && !capped && folder.hasSubFolders) {
+                  for (const subfolder of folder.subFolders) {
+                    if (capped) break;
+                    collectFolder(subfolder, true);
+                  }
+                }
+              }
+
+              if (folderPath) {
+                const folder = MailServices.folderLookup.getFolderForURL(folderPath);
+                if (!folder) return { error: `Folder not found: ${folderPath}` };
+                collectFolder(folder, false);
+              } else {
+                for (const account of MailServices.accounts.accounts) {
+                  const server = account.incomingServer;
+                  if (!server || server.type === "none") continue;
+                  const email = account.defaultIdentity?.email || "";
+                  if (accountFilter && !email.toLowerCase().includes(accountFilter.toLowerCase())) continue;
+                  const inbox = server.rootFolder.getFolderWithFlags(Ci.nsMsgFolderFlags.Inbox);
+                  if (inbox) collectFolder(inbox, false);
+                  if (accountFilter) break;
+                }
+              }
+
+              collected.sort((a, b) => {
+                if (!a.date) return 1;
+                if (!b.date) return -1;
+                return new Date(b.date) - new Date(a.date);
+              });
+
+              const page = collected.slice(off, off + lim);
+              return {
+                total: collected.length,
+                scanned,
+                capped,
+                offset: off,
+                limit: lim,
+                returned: page.length,
+                messages: page,
+              };
+            }
+
+            function listFolders(accountFilter) {
+              const out = [];
+
+              function walk(folder, accountEmail) {
+                try {
+                  out.push({
+                    name: folder.prettyName || folder.name,
+                    path: folder.URI,
+                    account: accountEmail,
+                    total: folder.getTotalMessages(false),
+                    unread: folder.getNumUnread(false),
+                  });
+                } catch { /* skip */ }
+                try {
+                  if (folder.hasSubFolders) {
+                    for (const sub of folder.subFolders) walk(sub, accountEmail);
+                  }
+                } catch { /* skip */ }
+              }
+
+              for (const account of MailServices.accounts.accounts) {
+                const server = account.incomingServer;
+                if (!server || server.type === "none") continue;
+                const email = account.defaultIdentity?.email || server.prettyName;
+                if (accountFilter && !email.toLowerCase().includes(accountFilter.toLowerCase())) continue;
+                try {
+                  for (const sub of server.rootFolder.subFolders) walk(sub, email);
+                } catch { /* skip */ }
+              }
+
+              return out;
+            }
+
             async function getCalendarEvents(calendarId, startDate, endDate, title, status, sort, limit) {
               if (!cal) {
                 return { error: "Calendar not available" };
@@ -1356,6 +1523,110 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
             }
 
             /**
+             * Stream the original RFC822 source of a message and return it
+             * base64-encoded. Base64 is used because the top-level response
+             * serializer strips control characters, which would corrupt the
+             * 8-bit / binary bytes of a raw MIME message. Streaming with
+             * localOnly=false lets Thunderbird fetch the body from IMAP if it
+             * is not already cached locally.
+             */
+            function getRawMessage(messageId, folderPath) {
+              return new Promise((resolve) => {
+                try {
+                  const folder = MailServices.folderLookup.getFolderForURL(folderPath);
+                  if (!folder) {
+                    resolve({ error: `Folder not found: ${folderPath}` });
+                    return;
+                  }
+
+                  const db = folder.msgDatabase;
+                  if (!db) {
+                    resolve({ error: "Could not access folder database" });
+                    return;
+                  }
+
+                  let msgHdr = null;
+                  for (const hdr of db.enumerateMessages()) {
+                    if (hdr.messageId === messageId) {
+                      msgHdr = hdr;
+                      break;
+                    }
+                  }
+
+                  if (!msgHdr) {
+                    resolve({ error: `Message not found: ${messageId}` });
+                    return;
+                  }
+
+                  const uri = folder.getUriForMsg(msgHdr);
+                  const service = MailServices.messageServiceFromURI(uri);
+
+                  const chunks = [];
+                  const listener = {
+                    QueryInterface: ChromeUtils.generateQI([
+                      "nsIStreamListener",
+                      "nsIRequestObserver",
+                    ]),
+                    onStartRequest() {},
+                    onDataAvailable(request, inputStream, offset, count) {
+                      const bis = Cc["@mozilla.org/binaryinputstream;1"]
+                        .createInstance(Ci.nsIBinaryInputStream);
+                      bis.setInputStream(inputStream);
+                      chunks.push(bis.readByteArray(count));
+                    },
+                    onStopRequest(request, statusCode) {
+                      try {
+                        if (!Components.isSuccessCode(statusCode)) {
+                          resolve({ error: `Stream failed with status ${statusCode}` });
+                          return;
+                        }
+                        let total = 0;
+                        for (const c of chunks) total += c.length;
+                        const u8 = new Uint8Array(total);
+                        let off = 0;
+                        for (const c of chunks) {
+                          u8.set(c, off);
+                          off += c.length;
+                        }
+                        // btoa/atob are not defined in the experiment-API
+                        // parent scope, so encode base64 by hand.
+                        const B64 =
+                          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                        let b64 = "";
+                        let i = 0;
+                        for (; i + 2 < u8.length; i += 3) {
+                          const n = (u8[i] << 16) | (u8[i + 1] << 8) | u8[i + 2];
+                          b64 += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] +
+                                 B64[(n >> 6) & 63] + B64[n & 63];
+                        }
+                        const rem = u8.length - i;
+                        if (rem === 1) {
+                          const n = u8[i] << 16;
+                          b64 += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + "==";
+                        } else if (rem === 2) {
+                          const n = (u8[i] << 16) | (u8[i + 1] << 8);
+                          b64 += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] +
+                                 B64[(n >> 6) & 63] + "=";
+                        }
+                        resolve({
+                          id: msgHdr.messageId,
+                          size: u8.length,
+                          rawBase64: b64,
+                        });
+                      } catch (e) {
+                        resolve({ error: e.toString() });
+                      }
+                    },
+                  };
+
+                  service.streamMessage(uri, listener, null, null, false, "", false);
+                } catch (e) {
+                  resolve({ error: e.toString() });
+                }
+              });
+            }
+
+            /**
              * Opens a compose window with pre-filled fields.
              *
              * HTML body handling quirks:
@@ -1599,6 +1870,8 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                   return searchMessages(args.query || "");
                 case "getMessage":
                   return await getMessage(args.messageId, args.folderPath);
+                case "getRawMessage":
+                  return await getRawMessage(args.messageId, args.folderPath);
                 case "searchContacts":
                   return searchContacts(args.query || "", args.addressBookId, args.limit);
                 case "listAddressBooks":
@@ -1625,6 +1898,10 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
                   return getUnreadCount();
                 case "listUnreadMessages":
                   return listUnreadMessages(args.account, args.limit);
+                case "listMessages":
+                  return listMessages(args.folderPath, args.account, args.limit, args.offset, args.unreadOnly);
+                case "listFolders":
+                  return listFolders(args.account);
                 case "getCalendarEvents":
                   return await getCalendarEvents(args.calendarId, args.startDate, args.endDate, args.title, args.status, args.sort, args.limit);
                 case "createCalendarEvent":
