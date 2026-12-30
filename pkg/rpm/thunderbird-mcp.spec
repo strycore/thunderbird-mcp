@@ -10,7 +10,7 @@ Release:        1%{?dist}
 Summary:        MCP server extension for Thunderbird - AI assistant email access
 
 License:        MIT
-URL:            https://github.com/AugustDev/thunderbird-mcp
+URL:            https://github.com/strycore/thunderbird-mcp
 Source0:        %{name}-%{version}.tar.gz
 
 BuildArch:      noarch
