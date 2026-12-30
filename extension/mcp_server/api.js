@@ -1916,10 +1916,18 @@ var mcpServer = class extends ExtensionCommon.ExtensionAPI {
             }
 
             /**
-             * Write response - just use regular write, the MIME decoding handles encoding
+             * Write a JSON response. response.write() emits one byte per UTF-16
+             * code unit, so anything outside ASCII would be truncated into
+             * invalid UTF-8 (or into quotes and control characters that break
+             * the JSON). Escape those code units as \uXXXX to keep the body
+             * pure ASCII.
              */
             function writeUtf8Response(response, jsonData) {
-              response.write(JSON.stringify(jsonData));
+              const json = JSON.stringify(jsonData).replace(
+                /[\u0080-\uffff]/g,
+                (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0")
+              );
+              response.write(json);
             }
 
             const server = new HttpServer();
